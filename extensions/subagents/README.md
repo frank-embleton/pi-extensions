@@ -27,7 +27,7 @@ Recommended models:
 
 - `openai-codex/gpt-6.1-sol` — default implementation worker
 - `doppelclaude/claude-opus-5-5` — long-running implementation or an alternative approach
-- `openai-codex/gpt-6-astra` — difficult correctness, bugs, and reverse engineering
+- `openai-codex/gpt-6.2-astra` — difficult correctness, bugs, and reverse engineering
 - `doppelclaude/claude-fable-5-2` — design and simplification
 - `openai-codex/gpt-6.1-terra` — visual reasoning, browser interaction, and UI verification
 - When uncertain, inherit the parent model; briefly explain deliberate changes
@@ -46,9 +46,21 @@ Thinking-level guidance for the main agent:
 `spawn_oracle` starts a read-only, high-thinking worker for an independent second opinion. Its required `mode` selects the model and default review guidance:
 
 - `design` — Fable 5.2 (`doppelclaude/claude-fable-5-2`): simplification, clearer interfaces, less state and code, and removing unnecessary abstractions, fallbacks, and compatibility shims while preserving required behavior.
-- `correctness` — Astra (`openai-codex/gpt-6-astra`): correctness, bugs, edge cases, concurrency, and reverse engineering. Findings should cite evidence, distinguish confirmed defects from hypotheses, and suggest reproductions or tests.
+- `correctness` — Astra 6.2 (`openai-codex/gpt-6.2-astra`): correctness, bugs, edge cases, concurrency, and reverse engineering. Findings should cite evidence, distinguish confirmed defects from hypotheses, and suggest reproductions or tests.
 
-Callers can replace the mode's default guidance with the optional `instructions` parameter; the read-only constraint remains fixed.
+The Oracle is a reference agent: it reviews and advises, never implements. It has `read`, `grep`, `find`, `ls`, `oracle_git`, and `message_main_thread`, but no `bash`, `edit`, `write`, or test runner. Fixes, builds, tests, and other validation belong to the main agent.
+
+`oracle_git` accepts an absolute `cwd`, an `operation` (`diff`, `log`, `show`, or `status`), an optional `revision` (ref/object/range), and optional `paths`. It invokes Git directly without a shell or arbitrary flags, disables external diff/textconv and filesystem-monitor helpers, and avoids optional Git locks. It cannot commit, checkout, fetch, or apply changes. Output is limited to 50 KB / 2,000 lines, and history to 30 entries; narrow paths or revision ranges when needed.
+
+The Oracle shares the local filesystem and starts in the parent's working directory; it does not inherit the parent's conversation or remote host access. For code reviews, callers should supply:
+
+- The absolute local worktree path and exact base/head refs or comparison command (for example, `git -C /path/to/worktree diff origin/staging...HEAD`).
+- The review scope, relevant constraints, and any observed failures.
+- The exact diff and relevant file contents when the repository is not accessible locally; a summary of changes is not sufficient review evidence.
+
+The Oracle is instructed to inspect the actual diff and relevant call paths, request missing evidence through `message_main_thread`, and state its review coverage and limitations rather than imply a complete review from incomplete evidence.
+
+Callers can replace the mode's default guidance with the optional `instructions` parameter; tool-use, read-only, and evidence requirements are always included.
 
 The result is a regular `worker-N` id, so Oracle reviews use the standard worker tools:
 
@@ -121,16 +133,24 @@ Shows the most recent log entries for a worker.
 
 ## Install/test
 
+Run the reference-agent and Git-inspection regression tests from the repository root (Node 24+):
+
+```bash
+node --experimental-vm-modules --test extensions/subagents/index.test.mjs
+```
+
+These tests use stubbed Pi sessions and a temporary Git repository; they make no model calls.
+
 Run Pi with the extension directly:
 
 ```bash
-pi -e ../../scratch/pi/subagents/index.ts
+pi -e ./extensions/subagents/index.ts
 ```
 
 Or copy/symlink this directory into an auto-discovered extension location:
 
 ```bash
-ln -s "$PWD/../../scratch/pi/subagents" ~/.pi/agent/extensions/subagents
+ln -s "$PWD/extensions/subagents" ~/.pi/agent/extensions/subagents
 pi
 ```
 

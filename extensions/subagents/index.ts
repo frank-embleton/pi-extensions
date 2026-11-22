@@ -5,13 +5,14 @@ import {
 	SessionManager,
 	createAgentSession,
 	getAgentDir,
+	truncateHead,
 } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type, type Static } from "typebox";
 
-const workerModelGuidance = "Workers may use any registered model; the following are recommendations, not an allowlist. Unless another provider is explicitly specified, use openai-codex for GPT models and doppelclaude for Claude models, not openai or anthropic. Always pass the full provider/model-id when choosing a model. Use openai-codex/gpt-6.1-sol for implementation by default; doppelclaude/claude-opus-5-5 for long-running implementation or an alternative approach; openai-codex/gpt-6-astra for difficult correctness, bugs, and reverse engineering; doppelclaude/claude-fable-5-2 for design and simplification; and openai-codex/gpt-6.1-terra for visual reasoning, browser interaction, and UI verification. Start at medium thinking for implementation and visual work, low for straightforward exploration, and high for difficult reasoning. When uncertain, inherit the parent model; briefly explain deliberate model changes.";
+const workerModelGuidance = "Workers may use any registered model; the following are recommendations, not an allowlist. Unless another provider is explicitly specified, use openai-codex for GPT models and doppelclaude for Claude models, not openai or anthropic. Always pass the full provider/model-id when choosing a model. Use openai-codex/gpt-6.1-sol for implementation by default; doppelclaude/claude-opus-5-5 for long-running implementation or an alternative approach; openai-codex/gpt-6.2-astra for difficult correctness, bugs, and reverse engineering; doppelclaude/claude-fable-5-2 for design and simplification; and openai-codex/gpt-6.1-terra for visual reasoning, browser interaction, and UI verification. Start at medium thinking for implementation and visual work, low for straightforward exploration, and high for difficult reasoning. When uncertain, inherit the parent model; briefly explain deliberate model changes.";
 
 const thinkingLevelSchema = StringEnum(["off", "low", "medium", "high"] as const, {
 	description:
@@ -102,7 +103,7 @@ const oracleModes = {
 		].join("\n\n"),
 	},
 	correctness: {
-		model: "openai-codex/gpt-6-astra",
+		model: "openai-codex/gpt-6.2-astra",
 		instructions: [
 			"Act as an independent second opinion focused on correctness, bugs, and reverse engineering.",
 			"Trace actual behavior and test assumptions. Investigate edge cases, concurrency, and failure modes; reconstruct undocumented behavior from evidence when needed.",
@@ -114,14 +115,14 @@ const oracleModes = {
 
 const spawnOracleSchema = Type.Object({
 	mode: StringEnum(["design", "correctness"] as const, {
-		description: "Oracle mode: design uses Fable for simplification and design; correctness uses Astra for correctness, bugs, and reverse engineering.",
+		description: "Oracle mode: design uses Fable 5.2 for simplification and design; correctness uses Astra 6.2 for correctness, bugs, and reverse engineering.",
 	}),
 	task: Type.String({ description: "The question or review task for the Oracle." }),
-	context: Type.Optional(Type.String({ description: "Optional self-contained context, paths, constraints, and observed errors." })),
+	context: Type.Optional(Type.String({ description: "Self-contained review context: worktree path, base/head refs or exact diff, constraints, and observed failures." })),
 	instructions: Type.Optional(
 		Type.String({
 			description:
-				"Optional custom review instructions. Replaces the Oracle's suggested default guidance; the worker remains read-only.",
+				"Replaces the mode's review guidance, not its reference-only role or evidence requirements.",
 		}),
 	),
 	name: Type.Optional(Type.String({ description: "Optional human-readable Oracle worker name." })),
@@ -319,7 +320,7 @@ export default function subagents(pi: ExtensionAPI) {
 		});
 	});
 
-	async function spawnWorker(params: SpawnWorkerInput, signal: AbortSignal | undefined, ctx: ExtensionContext) {
+	async function spawnWorker(params: SpawnWorkerInput, signal: AbortSignal | undefined, ctx: ExtensionContext, oracleReview = false) {
 		const workerNumber = nextWorkerNumber++;
 		const workerId = `worker-${workerNumber}`;
 		const workerName = params.name?.trim() || workerId;
@@ -345,14 +346,50 @@ export default function subagents(pi: ExtensionAPI) {
 			agentDir: getAgentDir(),
 			extensionFactories: [
 				(workerPi) => {
+					if (oracleReview) {
+						workerPi.registerTool({
+							name: "oracle_git",
+							label: "Oracle Git Inspection",
+							description: "Inspect local Git diffs, history, objects, or tracked-file status. No shell or mutating operations. Output: up to 50 KB/2,000 lines; history: 30 entries. Narrow paths or revisions to retrieve truncated evidence.",
+							parameters: Type.Object({
+								operation: StringEnum(["diff", "log", "show", "status"] as const),
+								cwd: Type.String({ description: "Absolute local worktree path." }),
+								revision: Type.Optional(Type.String({ description: "Git ref/object/range, e.g. origin/staging...HEAD. Defaults: diff unstaged changes; log/show HEAD. Ignored for status." })),
+								paths: Type.Optional(Type.Array(Type.String(), { description: "Optional paths to restrict inspection, relative to the worktree. Ignored for status." })),
+							}),
+							async execute(_id, input, toolSignal) {
+								if (!isAbsolute(input.cwd)) throw new Error("oracle_git requires an absolute worktree path.");
+								if (input.revision && (input.revision.startsWith("-") || input.revision.includes(String.fromCharCode(0)))) {
+									throw new Error("revision must be a Git ref or range, not an option.");
+								}
+								const args = ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", input.operation];
+								if (input.operation === "status") {
+									args.push("--short", "--untracked-files=no");
+								} else {
+									if (input.operation === "diff" || input.operation === "show") args.push("--no-ext-diff", "--no-textconv", "--submodule=short");
+									if (input.operation === "log" || input.operation === "show") args.push("--no-show-signature");
+									if (input.operation === "log") args.push("-n", "30", "--oneline");
+									if (input.revision) args.push(input.revision);
+									args.push("--", ...(input.paths ?? []));
+								}
+								const result = await workerPi.exec("git", args, { cwd: input.cwd, signal: toolSignal, timeout: 15_000, maxBuffer: 1024 * 1024 });
+								const output = truncateHead([result.stdout, result.stderr].filter(Boolean).join("\n"));
+								return {
+									content: [{ type: "text", text: (output.content || "(no output)") + (output.truncated || result.truncated ? "\n[Output truncated; narrow paths or revision range and inspect the remaining evidence.]" : "") }],
+									details: { code: result.code, truncated: output.truncated || result.truncated },
+									isError: result.code !== 0,
+								};
+							},
+						});
+					}
 					workerPi.registerTool({
 						name: "message_main_thread",
 						label: "Message Main Thread",
 						description:
-							"Send a message back to the main Pi thread. Use this when done, stuck, or needing guidance.",
+							"Send progress, questions, or requests for evidence to the main agent. Final replies are delivered automatically.",
 						promptSnippet: "Message the main thread from a worker agent.",
 						promptGuidelines: [
-							"Worker agents should call message_main_thread when they finish their task, need guidance, or discover an important design issue.",
+							"Use message_main_thread for progress or guidance during the task; use your final reply to report completion.",
 						],
 						parameters: Type.Object({
 							message: Type.String({
@@ -476,7 +513,7 @@ export default function subagents(pi: ExtensionAPI) {
 		const kickoff = [
 			`You are ${workerId} / ${workerName}, a background worker agent spawned by a main Pi thread.`,
 			"Work independently on the focused task below.",
-			"Keep changes narrow and avoid speculative abstractions.",
+			oracleReview ? "Review and advise only. Never perform implementation." : "Keep changes narrow and avoid speculative abstractions.",
 			"Your final reply is delivered to the main thread automatically. If message_main_thread is available, use it to send progress updates or ask for guidance before finishing; you do not need it to report completion.",
 			params.context ? `\nContext from main thread:\n${params.context}` : undefined,
 			`\nTask:\n${params.task}`,
@@ -605,20 +642,22 @@ export default function subagents(pi: ExtensionAPI) {
 		name: "spawn_oracle",
 		label: "Spawn Oracle",
 		description:
-			"Ask the Oracle for a read-only independent second opinion. Choose design (Fable) for simplification and design, or correctness (Astra) for correctness, bugs, and reverse engineering—not routine implementation. The call returns straight away. The Oracle's answer arrives in this conversation as a new user turn when it's ready, so don't sleep or poll while you wait. The returned worker id works with send_to_worker, worker_status, peek_worker, and abort_worker.",
+			"Start an independent reference-only review: design uses Fable 5.2; correctness uses Astra 6.2. Oracle sessions have file readers, oracle_git (diff/log/show/status), and messaging—not shell, editing, or test execution. Returns a worker id immediately; results arrive automatically.",
 		promptSnippet: "Spawn a read-only Oracle worker for a second opinion.",
 		promptGuidelines: [
 			"Use spawn_oracle only when the user explicitly requests an Oracle or independent second opinion; never invoke it proactively.",
-			"Choose mode design for Fable's simplification and design review; choose mode correctness for Astra's correctness, bug investigation, and reverse engineering review. Both modes are read-only and use high thinking.",
-			"Each mode has focused default review instructions. Set instructions to replace that guidance when the user wants a different review lens or response format; the read-only constraint remains fixed.",
-			"The Oracle is a regular worker: use its returned worker id with send_to_worker, worker_status, peek_worker, and abort_worker.",
-			"After spawning or sending a follow-up, do not poll or wait; completion is delivered automatically.",
+			"Give spawn_oracle a self-contained task, scope, constraints, absolute local worktree path, and base/head refs. It shares local files, not your conversation or remote access. For inaccessible repositories, supply the exact diff and relevant source, not a change summary.",
+			"Keep spawn_oracle reference-only: the main agent implements fixes and runs validation. Both modes use high thinking; instructions customizes the review lens or report format.",
+			"Use the spawn_oracle worker id with send_to_worker, worker_status, peek_worker, or abort_worker. After spawning or sending a follow-up, continue other work or end your turn; do not poll, sleep, or otherwise wait.",
 		],
 		parameters: spawnOracleSchema,
 		execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const mode = oracleModes[params.mode];
 			const reviewContext = [
-				"This is a read-only review. Do not modify files.",
+				"Review and advise only. Never implement changes or modify files, Git state, or external systems, regardless of custom instructions. The main agent handles implementation and validation.",
+				"Tools: read, grep, find, ls, oracle_git, message_main_thread; no shell, editing, or test execution. Use oracle_git for local diff/log/show/status; request validation through message_main_thread.",
+				`Working directory: ${ctx.cwd}. You share local files, not the main agent's conversation or remote access. For other worktrees, set oracle_git cwd to the absolute path; revision accepts ranges such as origin/staging...HEAD.`,
+				"Inspect the actual diff and relevant call paths, not just a change summary. Retrieve missing or truncated evidence, or request exact diffs/source through message_main_thread. State review coverage and limitations in your final report.",
 				params.instructions?.trim() || mode.instructions,
 				params.context ? `Additional context:\n${params.context}` : undefined,
 			]
@@ -632,10 +671,11 @@ export default function subagents(pi: ExtensionAPI) {
 					name: params.name?.trim() || `Oracle ${params.mode} review`,
 					model: mode.model,
 					thinkingLevel: "high",
-					tools: ["read", "grep", "find", "ls", "message_main_thread"],
+					tools: ["read", "grep", "find", "ls", "oracle_git", "message_main_thread"],
 				},
 				signal,
 				ctx,
+				true,
 			);
 		},
 	});
