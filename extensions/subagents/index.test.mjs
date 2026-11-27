@@ -94,9 +94,7 @@ async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt 
 }
 
 const clear = "\x1b]7501;id=pi-subagents:state=clear\x1b\\";
-const working = (label) => `\x1b]7501;id=pi-subagents:state=working:msg=${Buffer.from(label).toString("base64")}\x1b\\`;
-const oneWorker = working("1 background worker running");
-const twoWorkers = working("2 background workers running");
+const working = "\x1b]7501;id=pi-subagents:state=working\x1b\\";
 
 test("Rex worker status survives low-level run boundaries and clears after the last worker", async (t) => {
   const h = await harness(t, { rex: true });
@@ -106,26 +104,40 @@ test("Rex worker status survives low-level run boundaries and clears after the l
   h.emit(0, "agent_end", { messages: [{ role: "assistant", content: "Retrying" }] });
   assert.deepEqual(h.messages, []);
   h.stall();
-  assert.deepEqual(h.writes, [oneWorker, twoWorkers]);
+  assert.deepEqual(h.writes, [working]);
 
   h.emit(0, "agent_start");
   h.emit(0, "agent_end", { messages: [{ role: "assistant", content: "Final reply" }] });
   h.emit(0, "agent_settled");
   assert.match(h.messages[0], /Final reply/);
-  assert.deepEqual(h.writes, [oneWorker, twoWorkers, oneWorker]);
+  assert.deepEqual(h.writes, [working]);
   await h.tool("abort_worker", { worker_id: "worker-2" });
-  assert.deepEqual(h.writes, [oneWorker, twoWorkers, oneWorker, clear]);
+  assert.deepEqual(h.writes, [working, clear]);
 
   h.emit(1, "agent_settled", { aborted: true });
   await h.tool("send_to_worker", { worker_id: "worker-1", message: "Follow up" });
   await h.shutdown();
-  assert.deepEqual(h.writes, [oneWorker, twoWorkers, oneWorker, clear, oneWorker, clear]);
+  assert.deepEqual(h.writes, [working, clear, working, clear]);
+});
+
+test("Rex stays working when the only worker retries", async (t) => {
+  const h = await harness(t, { rex: true });
+  await h.spawnWorker({ task: "Retry" });
+  h.emit(0, "agent_start");
+  h.emit(0, "agent_end", { messages: [{ role: "assistant", content: "Retrying" }] });
+  assert.deepEqual(h.writes, [working]);
+
+  h.emit(0, "agent_start");
+  h.emit(0, "agent_end", { messages: [{ role: "assistant", content: "Final reply" }] });
+  assert.deepEqual(h.writes, [working]);
+  h.emit(0, "agent_settled");
+  assert.deepEqual(h.writes, [working, clear]);
 });
 
 test("Rex worker status clears on prompt rejection", async (t) => {
   const h = await harness(t, { rex: true, rejectPrompt: true });
   await h.spawnWorker({ task: "First" });
-  assert.deepEqual(h.writes, [oneWorker, clear]);
+  assert.deepEqual(h.writes, [working, clear]);
   assert.match(h.messages[0], /Prompt rejected/);
 });
 

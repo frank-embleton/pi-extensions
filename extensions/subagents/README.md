@@ -121,7 +121,7 @@ Worker messages are push-based. `worker_status` is for occasional inspection, no
 
 While workers are active, a compact `⚙ N workers running` indicator is right-aligned on the directory/branch line, directly above Pi's model name. It updates as workers start, finish, fail, stall, or are aborted, and disappears when none remain.
 
-In a Rex pane, the extension also publishes a separate terminal status for background work. Rex receives the worker count even while the main Pi thread is idle or done. Workers that are marked stalled still count until they settle or are aborted. The report is cleared when the last worker stops or the session shuts down. No additional panes are created.
+In a Rex pane, the extension reports a plain working status without a message while any background worker is active or stalled, even if the main Pi thread is idle or done. The report clears when the last worker stops or the session shuts down. No additional panes are created.
 
 ## Command
 

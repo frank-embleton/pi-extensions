@@ -135,7 +135,7 @@ export default function subagents(pi: ExtensionAPI) {
 	let requestFooterRender: (() => void) | undefined;
 
 	let staleTimer: ReturnType<typeof setInterval> | undefined;
-	let rexWorkerCount = 0;
+	let rexWorking = false;
 	const activeStatuses = new Set<WorkerStatus>(["starting", "running", "thinking", "tool"]);
 
 	function activeWorkerText() {
@@ -165,15 +165,12 @@ export default function subagents(pi: ExtensionAPI) {
 		if (uiContext?.mode !== "tui" || !process.env.REX_SESSION || !process.stdout.isTTY) return;
 
 		// Stalled workers have not been stopped. Keep them visible in Rex until they settle.
-		const count = [...workers.values()].filter(({ status }) => activeStatuses.has(status) || status === "stalled").length;
-		if (count === rexWorkerCount) return;
-		rexWorkerCount = count;
+		const working = [...workers.values()].some(({ status }) => activeStatuses.has(status) || status === "stalled");
+		if (working === rexWorking) return;
+		rexWorking = working;
 
-		// A child record coexists with Pi's own root report, even when the main thread is done.
-		const report = count
-			? `state=working:msg=${Buffer.from(`${count} background ${count === 1 ? "worker" : "workers"} running`).toString("base64")}`
-			: "state=clear";
-		process.stdout.write(`\x1b]7501;id=pi-subagents:${report}\x1b\\`);
+		// A state-only child record coexists with Pi's own root report.
+		process.stdout.write(`\x1b]7501;id=pi-subagents:state=${working ? "working" : "clear"}\x1b\\`);
 	}
 
 	function ageText(time: number) {
