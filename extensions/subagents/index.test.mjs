@@ -8,12 +8,13 @@ import vm from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 
 // Run with node --experimental-vm-modules --test extensions/subagents/index.test.mjs.
-// Exercise tool registration and Oracle spawning without model calls or user config.
+// Exercise tool registration, worker lifecycle, and Oracle spawning without model calls or user config.
 const source = stripTypeScriptTypes(readFileSync(new URL("./index.ts", import.meta.url), "utf8"));
 
-async function harness(t) {
+async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt = false } = {}) {
   const tools = new Map(), workerTools = new Map(), hooks = new Map();
-  const sessions = [], commands = [];
+  const sessions = [], commands = [], writes = [], messages = [], emitters = [];
+  let staleCheck;
   const workerPi = {
     registerTool: (tool) => workerTools.set(tool.name, tool),
     async exec(command, args, options) {
@@ -32,11 +33,35 @@ async function harness(t) {
     truncateHead: (text) => ({ content: text.slice(0, 50000), truncated: text.length > 50000 }),
     async createAgentSession(options) {
       sessions.push(options);
-      return { session: { subscribe: () => () => {}, prompt: async () => {}, dispose() {} } };
+      let streaming = false;
+      return { session: {
+        subscribe(handler) {
+          emitters.push((event) => {
+            if (event.type === "agent_settled") streaming = false;
+            handler(event);
+          });
+          return () => {};
+        },
+        async prompt() {
+          if (rejectPrompt) throw new Error("Prompt rejected");
+          streaming = true;
+        },
+        get isStreaming() { return streaming; },
+        async followUp() {},
+        async abort() {},
+        dispose() {},
+      } };
     },
   };
   const Type = new Proxy({}, { get: (_, name) => (...args) => ({ type: name, args }) });
-  const context = vm.createContext({ process, setInterval: () => ({ unref() {} }), clearInterval() {} });
+  const now = { ms: Date.now() };
+  const context = vm.createContext({
+    process: { env: rex ? { REX_SESSION: "session:test" } : {}, stdout: { isTTY: tty, write: (data) => writes.push(data) } },
+    Buffer,
+    Date: class extends Date { static now() { return now.ms; } },
+    setInterval: (handler) => { staleCheck = handler; },
+    clearInterval() {},
+  });
   const module = new vm.SourceTextModule(source, { context });
   await module.link((name) => {
     const imports = name === "node:path" ? path
@@ -54,12 +79,63 @@ async function harness(t) {
     registerTool: (tool) => tools.set(tool.name, tool),
     registerCommand() {}, on: (name, handler) => hooks.set(name, handler),
     getThinkingLevel: () => "medium",
+    sendUserMessage: (message) => messages.push(message),
   });
-  t.after(() => hooks.get("session_shutdown")());
-  const ctx = { cwd: process.cwd(), modelRegistry: { find: (provider, id) => ({ provider, id }) } };
+  const shutdown = () => hooks.get("session_shutdown")();
+  t.after(shutdown);
+  const ctx = { cwd: process.cwd(), mode, ui: { setFooter() {} }, modelRegistry: { find: (provider, id) => ({ provider, id }) } };
+  await hooks.get("session_start")({}, ctx);
   const spawn = (params) => tools.get("spawn_oracle").execute("test", params, undefined, undefined, ctx);
   const spawnWorker = (params) => tools.get("spawn_worker").execute("test", params, undefined, undefined, ctx);
-  return { spawn, spawnWorker, sessions, workerTools, commands, tools };
+  const tool = (name, params) => tools.get(name).execute("test", params, undefined, undefined, ctx);
+  const emit = (index, type, extra) => emitters[index]({ type, ...extra });
+  const stall = () => { now.ms += 121_000; staleCheck(); };
+  return { spawn, spawnWorker, sessions, workerTools, commands, writes, messages, tool, emit, stall, shutdown };
+}
+
+const clear = "\x1b]7501;id=pi-subagents:state=clear\x1b\\";
+const working = (label) => `\x1b]7501;id=pi-subagents:state=working:msg=${Buffer.from(label).toString("base64")}\x1b\\`;
+const oneWorker = working("1 background worker running");
+const twoWorkers = working("2 background workers running");
+
+test("Rex worker status survives low-level run boundaries and clears after the last worker", async (t) => {
+  const h = await harness(t, { rex: true });
+  await h.spawnWorker({ task: "First" });
+  await h.spawn({ mode: "design", task: "Second" });
+  h.emit(0, "agent_start");
+  h.emit(0, "agent_end", { messages: [{ role: "assistant", content: "Retrying" }] });
+  assert.deepEqual(h.messages, []);
+  h.stall();
+  assert.deepEqual(h.writes, [oneWorker, twoWorkers]);
+
+  h.emit(0, "agent_start");
+  h.emit(0, "agent_end", { messages: [{ role: "assistant", content: "Final reply" }] });
+  h.emit(0, "agent_settled");
+  assert.match(h.messages[0], /Final reply/);
+  assert.deepEqual(h.writes, [oneWorker, twoWorkers, oneWorker]);
+  await h.tool("abort_worker", { worker_id: "worker-2" });
+  assert.deepEqual(h.writes, [oneWorker, twoWorkers, oneWorker, clear]);
+
+  h.emit(1, "agent_settled", { aborted: true });
+  await h.tool("send_to_worker", { worker_id: "worker-1", message: "Follow up" });
+  await h.shutdown();
+  assert.deepEqual(h.writes, [oneWorker, twoWorkers, oneWorker, clear, oneWorker, clear]);
+});
+
+test("Rex worker status clears on prompt rejection", async (t) => {
+  const h = await harness(t, { rex: true, rejectPrompt: true });
+  await h.spawnWorker({ task: "First" });
+  assert.deepEqual(h.writes, [oneWorker, clear]);
+  assert.match(h.messages[0], /Prompt rejected/);
+});
+
+for (const options of [{ rex: false }, { rex: true, tty: false }, { rex: true, mode: "rpc" }]) {
+  test(`no terminal status with ${JSON.stringify(options)}`, async (t) => {
+    const h = await harness(t, options);
+    await h.spawnWorker({ task: "First" });
+    await h.shutdown();
+    assert.deepEqual(h.writes, []);
+  });
 }
 
 for (const mode of ["correctness", "design"]) {

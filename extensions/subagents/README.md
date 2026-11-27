@@ -121,6 +121,8 @@ Worker messages are push-based. `worker_status` is for occasional inspection, no
 
 While workers are active, a compact `⚙ N workers running` indicator is right-aligned on the directory/branch line, directly above Pi's model name. It updates as workers start, finish, fail, stall, or are aborted, and disappears when none remain.
 
+In a Rex pane, the extension also publishes a separate terminal status for background work. Rex receives the worker count even while the main Pi thread is idle or done. Workers that are marked stalled still count until they settle or are aborted. The report is cleared when the last worker stops or the session shuts down. No additional panes are created.
+
 ## Command
 
 ### `/workers`
@@ -133,7 +135,7 @@ Shows the most recent log entries for a worker.
 
 ## Install/test
 
-Run the reference-agent and Git-inspection regression tests from the repository root (Node 24+):
+Run the worker lifecycle, reference-agent, and Git-inspection regression tests from the repository root (Node 24+):
 
 ```bash
 node --experimental-vm-modules --test extensions/subagents/index.test.mjs
@@ -158,4 +160,4 @@ Then ask the main agent to spawn a worker for a focused task.
 
 ## Notes
 
-This is intentionally small: no full UI dashboard and no persistence across reloads. Worker visibility is in-memory only via the running-worker indicator, session event subscriptions, `/workers`, `/worker`, `worker_status`, and `peek_worker`. Workers are disposed when the main Pi session shuts down.
+There is no worker persistence across reloads. Use `/workers`, `/worker`, `worker_status`, or `peek_worker` for details beyond the activity indicators. Workers are disposed when the main Pi session shuts down.

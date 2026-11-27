@@ -135,6 +135,7 @@ export default function subagents(pi: ExtensionAPI) {
 	let requestFooterRender: (() => void) | undefined;
 
 	let staleTimer: ReturnType<typeof setInterval> | undefined;
+	let rexWorkerCount = 0;
 	const activeStatuses = new Set<WorkerStatus>(["starting", "running", "thinking", "tool"]);
 
 	function activeWorkerText() {
@@ -159,8 +160,20 @@ export default function subagents(pi: ExtensionAPI) {
 		return insideHome ? (relativeToHome ? `~${sep}${relativeToHome}` : "~") : cwd;
 	}
 
-	function updateWorkerFooter() {
+	function updateWorkerActivity() {
 		requestFooterRender?.();
+		if (uiContext?.mode !== "tui" || !process.env.REX_SESSION || !process.stdout.isTTY) return;
+
+		// Stalled workers have not been stopped. Keep them visible in Rex until they settle.
+		const count = [...workers.values()].filter(({ status }) => activeStatuses.has(status) || status === "stalled").length;
+		if (count === rexWorkerCount) return;
+		rexWorkerCount = count;
+
+		// A child record coexists with Pi's own root report, even when the main thread is done.
+		const report = count
+			? `state=working:msg=${Buffer.from(`${count} background ${count === 1 ? "worker" : "workers"} running`).toString("base64")}`
+			: "state=clear";
+		process.stdout.write(`\x1b]7501;id=pi-subagents:${report}\x1b\\`);
 	}
 
 	function ageText(time: number) {
@@ -207,7 +220,7 @@ export default function subagents(pi: ExtensionAPI) {
 		worker.lastEvent = event;
 		worker.lastMessage = text;
 		pushWorkerLog(worker, event, text);
-		updateWorkerFooter();
+		updateWorkerActivity();
 	}
 
 	function workerDetails(worker: WorkerRecord) {
@@ -447,12 +460,14 @@ export default function subagents(pi: ExtensionAPI) {
 			},
 		};
 
+		let finalReply: string | undefined;
 		worker.unsubscribe = session.subscribe((event: any) => {
 			const current = workers.get(workerId);
 			if (!current || current.status === "aborted" || current.status === "disposed") return;
 
 			switch (event.type) {
 				case "agent_start":
+					finalReply = undefined;
 					current.currentTool = undefined;
 					markWorker(current, "running", event.type, "Agent started.");
 					break;
@@ -468,7 +483,7 @@ export default function subagents(pi: ExtensionAPI) {
 						const delta = event.assistantMessageEvent.delta ?? "";
 						if (delta.trim()) pushWorkerLog(current, event.type, delta, { coalesce: true });
 					}
-					updateWorkerFooter();
+					updateWorkerActivity();
 					break;
 				case "tool_execution_start":
 					current.currentTool = event.toolName;
@@ -487,14 +502,21 @@ export default function subagents(pi: ExtensionAPI) {
 						`${event.toolName} ${event.isError ? "failed" : "finished"}.`,
 					);
 					break;
-				case "agent_end": {
+				case "agent_end":
+					// Pi may still retry or process queued follow-ups after this event.
+					finalReply = finalAssistantText(event.messages ?? []) ?? "";
+					break;
+				case "agent_settled": {
 					current.currentTool = undefined;
+					if (event.aborted) {
+						markWorker(current, "aborted", event.type, "Worker cancelled.");
+						break;
+					}
 					markWorker(current, "done", event.type, "Agent finished.");
-					if (!current.completionReported) {
+					if (!current.completionReported && finalReply !== undefined) {
 						current.completionReported = true;
-						const summary = finalAssistantText(event.messages ?? []);
 						pi.sendUserMessage(
-							`${workerId} / ${workerName} finished${summary ? `:\n\n${summary}` : " without a final summary."}`,
+							`${workerId} / ${workerName} finished${finalReply ? `:\n\n${finalReply}` : " without a final summary."}`,
 							{ deliverAs: "steer" },
 						);
 					}
@@ -507,7 +529,7 @@ export default function subagents(pi: ExtensionAPI) {
 		});
 		pushWorkerLog(worker, "created", "Worker session created.");
 		workers.set(workerId, worker);
-		updateWorkerFooter();
+		updateWorkerActivity();
 		startStaleTimer();
 
 		const kickoff = [
@@ -762,9 +784,10 @@ export default function subagents(pi: ExtensionAPI) {
 		if (staleTimer) clearInterval(staleTimer);
 		staleTimer = undefined;
 		uiContext?.ui.setFooter(undefined);
-		uiContext = undefined;
 		requestFooterRender = undefined;
 		for (const worker of workers.values()) worker.dispose();
 		workers.clear();
+		updateWorkerActivity();
+		uiContext = undefined;
 	});
 }
