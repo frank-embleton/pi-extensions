@@ -25,7 +25,7 @@ Unless another provider is explicitly specified, GPT/OpenAI model names refer to
 
 Recommended models:
 
-- `openai-codex/gpt-6.1-sol` — default implementation worker
+- `openai-codex/gpt-6.2-sol` — default implementation worker
 - `doppelclaude/claude-opus-5-5` — long-running implementation or an alternative approach
 - `openai-codex/gpt-6.2-astra` — difficult correctness, bugs, and reverse engineering
 - `doppelclaude/claude-fable-5-2` — design and simplification
