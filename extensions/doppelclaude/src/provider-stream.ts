@@ -735,9 +735,10 @@ export function createProviderStreamRuntime(dependencies: ProviderStreamDependen
           "consumeQuery: rate_limit_event",
           JSON.stringify(message.rate_limit_info).slice(0, 300),
         );
-        if (message.rate_limit_info.status === "rejected")
+        if (message.rate_limit_info.status === "rejected") {
           queryCtx.turnRateLimitRejection = rateLimitMessage;
-        if (message.rate_limit_info.status !== "allowed") notify?.(rateLimitMessage, "warning");
+          notify?.(rateLimitMessage, "warning");
+        }
         break;
       }
       case "assistant":
