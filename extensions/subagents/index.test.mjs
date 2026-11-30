@@ -14,7 +14,8 @@ const source = stripTypeScriptTypes(readFileSync(new URL("./index.ts", import.me
 async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt = false } = {}) {
   const tools = new Map(), workerTools = new Map(), hooks = new Map();
   const sessions = [], commands = [], writes = [], messages = [], emitters = [];
-  let staleCheck;
+  const parentEntries = [], workerUsage = [];
+  let staleCheck, footer, renderRequests = 0;
   const workerPi = {
     registerTool: (tool) => workerTools.set(tool.name, tool),
     async exec(command, args, options) {
@@ -33,8 +34,12 @@ async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt 
     truncateHead: (text) => ({ content: text.slice(0, 50000), truncated: text.length > 50000 }),
     async createAgentSession(options) {
       sessions.push(options);
+      const costs = [];
+      workerUsage.push(costs);
       let streaming = false;
       return { session: {
+        sessionManager: { getEntryCount: () => costs.length },
+        getSessionStats: () => ({ cost: costs.reduce((total, cost) => total + cost, 0) }),
         subscribe(handler) {
           emitters.push((event) => {
             if (event.type === "agent_settled") streaming = false;
@@ -67,7 +72,7 @@ async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt 
     const imports = name === "node:path" ? path
       : name.endsWith("pi-coding-agent") ? sdk
       : name.endsWith("pi-ai") ? { StringEnum: (values) => ({ enum: values }) }
-      : name.endsWith("pi-tui") ? { truncateToWidth() {}, visibleWidth() {} }
+      : name.endsWith("pi-tui") ? { truncateToWidth: (text, width) => text.slice(0, width), visibleWidth: (text) => text.length }
       : name === "typebox" ? { Type } : undefined;
     if (!imports) throw new Error(`Unexpected import: ${name}`);
     return new vm.SyntheticModule(Object.keys(imports), function () {
@@ -83,15 +88,61 @@ async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt 
   });
   const shutdown = () => hooks.get("session_shutdown")();
   t.after(shutdown);
-  const ctx = { cwd: process.cwd(), mode, ui: { setFooter() {} }, modelRegistry: { find: (provider, id) => ({ provider, id }) } };
+  const ctx = {
+    cwd: process.cwd(), mode,
+    ui: {
+      setFooter(factory) {
+        footer?.dispose();
+        footer = factory?.({ requestRender: () => renderRequests++ }, { fg: (_, value) => value }, {
+          getGitBranch: () => undefined, onBranchChange: () => () => {},
+        });
+      },
+    },
+    sessionManager: { getEntries: () => parentEntries },
+    getContextUsage: () => undefined,
+    modelRegistry: { find: (provider, id) => ({ provider, id }) },
+  };
   await hooks.get("session_start")({}, ctx);
   const spawn = (params) => tools.get("spawn_oracle").execute("test", params, undefined, undefined, ctx);
   const spawnWorker = (params) => tools.get("spawn_worker").execute("test", params, undefined, undefined, ctx);
   const tool = (name, params) => tools.get(name).execute("test", params, undefined, undefined, ctx);
   const emit = (index, type, extra) => emitters[index]({ type, ...extra });
   const stall = () => { now.ms += 121_000; staleCheck(); };
-  return { spawn, spawnWorker, sessions, workerTools, commands, writes, messages, tool, emit, stall, shutdown };
+  return { spawn, spawnWorker, sessions, workerTools, commands, writes, messages, tool, emit, stall, shutdown,
+    parentEntries, workerUsage, renderFooter: () => footer.render(100).join("\n"),
+    get renderRequests() { return renderRequests; } };
 }
+
+test("footer combines all parent usage with workers and Oracles without re-counting on follow-up or abort", async (t) => {
+  const h = await harness(t);
+  const usage = (total) => ({ cost: { total }, input: 1, output: 0, cacheRead: 0, cacheWrite: 0 });
+  h.parentEntries.push(
+    { type: "message", message: { role: "assistant", usage: usage(0.1) } },
+    { type: "message", message: { role: "toolResult", usage: usage(0.2) } },
+    { type: "message", message: { role: "toolResult" } },
+    { type: "usage", usage: usage(0.3) },
+    { type: "compaction", usage: usage(0.4) },
+    { type: "branch_summary", usage: usage(0.5) },
+  );
+  assert.match(h.renderFooter(), /↑5 \$1\.50 /);
+  await h.spawnWorker({ task: "First" });
+  await h.spawn({ mode: "design", task: "Second" });
+  h.workerUsage[0].push(0.1);
+  h.workerUsage[1].push(0.2);
+  assert.match(h.renderFooter(), /↑5 \$1\.80 total/);
+
+  h.emit(0, "agent_settled");
+  assert.match(h.renderFooter(), /\$1\.80 total/);
+  await h.tool("send_to_worker", { worker_id: "worker-1", message: "Follow up" });
+  h.workerUsage[0].push(0.3);
+  await h.tool("abort_worker", { worker_id: "worker-2" });
+  const beforeSettlement = h.renderRequests;
+  h.workerUsage[1].push(0.4);
+  h.emit(1, "agent_settled", { aborted: true });
+  assert.ok(h.renderRequests > beforeSettlement);
+  assert.match(h.renderFooter(), /\$2\.50 total/);
+  assert.match(h.renderFooter(), /\$2\.50 total/);
+});
 
 const clear = "\x1b]7501;id=pi-subagents:state=clear\x1b\\";
 const working = "\x1b]7501;id=pi-subagents:state=working\x1b\\";

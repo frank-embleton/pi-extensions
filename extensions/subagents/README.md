@@ -121,6 +121,8 @@ Worker messages are push-based. `worker_status` is for occasional inspection, no
 
 While workers are active, a compact `⚙ N workers running` indicator is right-aligned on the directory/branch line, directly above Pi's model name. It updates as workers start, finish, fail, stall, or are aborted, and disappears when none remain.
 
+The footer's `$… total` combines recorded usage costs from the main session and all workers and Oracles started since the extension loaded, including finished workers. The token counters and context meter still describe only the main session. Worker costs are not carried across reloads or included in Pi's native `/session` statistics. The total uses Pi's recorded costs, which may be estimates rather than billed amounts.
+
 In a Rex pane, the extension reports a plain working status without a message while any background worker is active or stalled, even if the main Pi thread is idle or done. The report clears when the last worker stops or the session shuts down. No additional panes are created.
 
 ## Command

@@ -75,6 +75,7 @@ type WorkerRecord = {
 	completionReported: boolean;
 	log: WorkerLogEntry[];
 	session: Awaited<ReturnType<typeof createAgentSession>>["session"];
+	costSnapshot?: { entryCount: number; cost: number };
 	unsubscribe: () => void;
 	dispose: () => void;
 };
@@ -142,6 +143,14 @@ export default function subagents(pi: ExtensionAPI) {
 		const count = [...workers.values()].filter((worker) => activeStatuses.has(worker.status)).length;
 		if (count === 0) return "";
 		return `⚙ ${count === 1 ? "1 worker running" : `${count} workers running`}`;
+	}
+
+	function workerCost(worker: WorkerRecord) {
+		const entryCount = worker.session.sessionManager.getEntryCount();
+		if (worker.costSnapshot?.entryCount !== entryCount) {
+			worker.costSnapshot = { entryCount, cost: worker.session.getSessionStats().cost };
+		}
+		return worker.costSnapshot.cost;
 	}
 
 	function formatTokens(count: number) {
@@ -285,14 +294,20 @@ export default function subagents(pi: ExtensionAPI) {
 				render(width: number): string[] {
 					let input = 0, output = 0, cacheRead = 0, cacheWrite = 0, cost = 0;
 					for (const entry of ctx.sessionManager.getEntries()) {
-						if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-						const usage = entry.message.usage;
+						const usage = entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary"
+							? entry.usage
+							: entry.type === "message" && (entry.message.role === "assistant" || entry.message.role === "toolResult")
+								? entry.message.usage
+								: undefined;
+						if (!usage) continue;
 						input += usage.input;
 						output += usage.output;
 						cacheRead += usage.cacheRead;
 						cacheWrite += usage.cacheWrite;
 						cost += usage.cost.total;
 					}
+					let totalCost = cost;
+					for (const worker of workers.values()) totalCost += workerCost(worker);
 
 					const branch = footerData.getGitBranch();
 					const left = `${formatCwd(ctx.cwd)}${branch ? ` (${branch})` : ""}`;
@@ -308,7 +323,7 @@ export default function subagents(pi: ExtensionAPI) {
 						output ? `↓${formatTokens(output)}` : undefined,
 						cacheRead ? `R${formatTokens(cacheRead)}` : undefined,
 						cacheWrite ? `W${formatTokens(cacheWrite)}` : undefined,
-						cost ? `$${cost.toFixed(3)}` : undefined,
+						totalCost ? `$${totalCost.toFixed(2)}${workers.size ? " total" : ""}` : undefined,
 						context ? `${context.percent === null ? "?" : context.percent.toFixed(1) + "%"}/${formatTokens(context.contextWindow)} (auto)` : undefined,
 					]
 						.filter(Boolean)
@@ -460,7 +475,16 @@ export default function subagents(pi: ExtensionAPI) {
 		let finalReply: string | undefined;
 		worker.unsubscribe = session.subscribe((event: any) => {
 			const current = workers.get(workerId);
-			if (!current || current.status === "aborted" || current.status === "disposed") return;
+			if (!current || current.status === "disposed") return;
+			// Pi persists message_end after dispatching it. Request the next render even if
+			// the worker was cancelled, since the final response can still include usage.
+			if (event.type === "message_end" || event.type === "compaction_end" || event.type === "entry_appended") {
+				requestFooterRender?.();
+			}
+			if (current.status === "aborted") {
+				if (event.type === "agent_settled") requestFooterRender?.();
+				return;
+			}
 
 			switch (event.type) {
 				case "agent_start":
