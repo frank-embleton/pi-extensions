@@ -11,7 +11,7 @@
   "pi": {
     "extensions": [
       "./extensions/btw",
-      "./extensions/doppelclaude/src/index.ts",
+      "./extensions/doppelclaude/index.ts",
       "./extensions/mode-presets",
       "./extensions/subagents"
     ],
