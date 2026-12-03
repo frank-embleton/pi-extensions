@@ -605,7 +605,9 @@ export function createBridgeRuntime(dependencies: BridgeRuntimeDependencies) {
       queryCtx.mcpSignature = mcpSignature;
       queryCtx.hasMcpServer = mcpTools.length > 0;
       queryCtx.cliModel = cliModel;
-      queryCtx.modelUsageSnapshot = {};
+      // Only an unchanged transcript carries its old counters into the new query.
+      queryCtx.modelUsageSnapshot =
+        syncResult.path === "reuse" ? (doppel.session?.modelUsageSnapshot ?? {}) : {};
       const inputQueue = new PushQueue<SDKUserMessage>();
       queryCtx.inputQueue = inputQueue;
       const writerLabel = persistent ? "provider" : "provider-child";
@@ -649,7 +651,11 @@ export function createBridgeRuntime(dependencies: BridgeRuntimeDependencies) {
           }
           const sessionId = result.session_id ?? doppel.session?.sessionId;
           if (sessionId) {
-            doppel.session = { sessionId, cursor: queryCtx.latestCursor };
+            doppel.session = {
+              sessionId,
+              cursor: queryCtx.latestCursor,
+              modelUsageSnapshot: queryCtx.modelUsageSnapshot,
+            };
             debug(
               `provider: turn complete, doppel=${doppel.label}, session=${sessionId.slice(0, 8)}, cursor=${queryCtx.latestCursor}, storedRecords=${sessionStore.entryCount(sessionId)}`,
             );
@@ -692,7 +698,12 @@ export function createBridgeRuntime(dependencies: BridgeRuntimeDependencies) {
                 : {}),
             };
           }
-          doppel.session = { sessionId, cursor: queryCtx.latestCursor };
+          if (sessionId !== syncResult.sessionId) queryCtx.modelUsageSnapshot = {};
+          doppel.session = {
+            sessionId,
+            cursor: queryCtx.latestCursor,
+            modelUsageSnapshot: queryCtx.modelUsageSnapshot,
+          };
         },
         onMirrorError(message) {
           invalidateStoredSession(doppel, message.key.sessionId, `mirror_error: ${message.error}`);

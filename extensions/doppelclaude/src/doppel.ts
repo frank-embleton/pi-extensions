@@ -15,6 +15,7 @@ import { createSession, repairToolPairing, type Session } from "cc-session-io";
 import { convertPiMessages } from "./convert.js";
 import { debug } from "./debug.js";
 import { QueryContext } from "./query-state.js";
+import type { SdkModelUsage } from "./sdk-usage.js";
 import type { BridgeSessionStore } from "./session-store.js";
 
 export type DoppelKind = "host" | "guest" | "ephemeral";
@@ -22,6 +23,8 @@ export type DoppelKind = "host" | "guest" | "ephemeral";
 export interface SessionState {
   sessionId: string;
   cursor: number;
+  // The SDK restores cumulative usage from this transcript on resume.
+  modelUsageSnapshot?: SdkModelUsage;
   // Force the next sync down the REBUILD path when pi has mutated its messages
   // array out from under us (compact, tree navigation, or abort). REBUILD
   // atomically replaces the authoritative store transcript.
