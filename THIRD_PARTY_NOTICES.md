@@ -2,16 +2,12 @@
 
 ## Matt Pocock's skills
 
-The following skills are copied or adapted from
+The following skill is copied or adapted from
 [`mattpocock/skills`](https://github.com/mattpocock/skills):
 
-- `skills/code-review/`
-- `skills/grilling/`
-- `skills/grill-me/`
 - `skills/handoff/`
-- `skills/wayfinder/`
 
-They are distributed under the MIT License:
+It is distributed under the MIT License:
 
 > MIT License
 >
