@@ -1,0 +1,5 @@
+interface:
+  display_name: "ClickUp ticket"
+  short_description: "Start or finish work on a ClickUp task"
+policy:
+  allow_implicit_invocation: false

@@ -46,6 +46,7 @@ Run the model validation tests with `node --test extensions/doppelclaude/models.
 
 Includes the personal skills under `skills/`.
 
+- `clickup-ticket` — start or finish work on a ClickUp task. Run `/skill:clickup-ticket start <task url>` to read the ticket (including screenshots) and start a timer; run `/skill:clickup-ticket end [@person] [status]` to post a short comment, hand off, set the status (default review) and stop the timer.
 - `unslop-anything` — opt-in UI and UX review. Run `/skill:unslop-anything review [screens]`. Reviews leave the UI unchanged and save a report under `.unslop-anything/visits/` by default. No edit hook is installed.
 
 ## Install on a new machine
