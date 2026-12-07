@@ -41,3 +41,10 @@ They are distributed under the MIT License:
 [`thurstonsand/pi-doppelclaude`](https://github.com/thurstonsand/pi-doppelclaude).
 It is distributed under the MIT License included at
 [`extensions/doppelclaude/LICENSE`](extensions/doppelclaude/LICENSE).
+
+## unslop-anything
+
+[`skills/unslop-anything/`](skills/unslop-anything/) vendors
+[`erkamyaman/unslop-anything` v3.5.0](https://github.com/erkamyaman/unslop-anything/tree/88363dd597b7b875f9baa6192c06d2603a890d2b),
+with the skill entry point adapted for explicit invocation in Pi. It is distributed
+under the [upstream MIT License](skills/unslop-anything/LICENSE).

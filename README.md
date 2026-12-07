@@ -46,6 +46,8 @@ Run the model validation tests with `node --test extensions/doppelclaude/models.
 
 Includes the personal skills under `skills/`.
 
+- `unslop-anything` — opt-in UI and UX review. Run `/skill:unslop-anything review [screens]`. Reviews leave the UI unchanged and save a report under `.unslop-anything/visits/` by default. No edit hook is installed.
+
 ## Install on a new machine
 
 This repository is a Pi package. Install it globally from GitHub:
