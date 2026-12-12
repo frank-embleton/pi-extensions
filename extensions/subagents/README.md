@@ -27,7 +27,7 @@ Recommended models:
 
 - `openai-codex/gpt-6.2-sol` — default implementation worker
 - `doppelclaude/claude-opus-5-5` — long-running implementation or an alternative approach
-- `openai-codex/gpt-6.2-astra` — difficult correctness, bugs, and reverse engineering
+- `openai-codex/gpt-6.3-astra` — difficult correctness, bugs, and reverse engineering
 - `doppelclaude/claude-fable-5-2` — design and simplification
 - `openai-codex/gpt-6.1-terra` — visual reasoning, browser interaction, and UI verification
 - When uncertain, inherit the parent model; briefly explain deliberate changes
@@ -46,7 +46,7 @@ Thinking-level guidance for the main agent:
 `spawn_oracle` starts a read-only, high-thinking worker for an independent second opinion. Its required `mode` selects the model and default review guidance:
 
 - `design` — Fable 5.2 (`doppelclaude/claude-fable-5-2`): simplification, clearer interfaces, less state and code, and removing unnecessary abstractions, fallbacks, and compatibility shims while preserving required behavior.
-- `correctness` — Astra 6.2 (`openai-codex/gpt-6.2-astra`): correctness, bugs, edge cases, concurrency, and reverse engineering. Findings should cite evidence, distinguish confirmed defects from hypotheses, and suggest reproductions or tests.
+- `correctness` — Astra 6.3 (`openai-codex/gpt-6.3-astra`): correctness, bugs, edge cases, concurrency, and reverse engineering. Findings should cite evidence, distinguish confirmed defects from hypotheses, and suggest reproductions or tests.
 
 The Oracle is a reference agent: it reviews and advises, never implements. It has `read`, `grep`, `find`, `ls`, `oracle_git`, and `message_main_thread`, but no `bash`, `edit`, `write`, or test runner. Fixes, builds, tests, and other validation belong to the main agent.
 

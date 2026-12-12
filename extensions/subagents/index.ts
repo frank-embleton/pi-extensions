@@ -12,7 +12,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type, type Static } from "typebox";
 
-const workerModelGuidance = "Workers may use any registered model; the following are recommendations, not an allowlist. Unless another provider is explicitly specified, use openai-codex for GPT models and doppelclaude for Claude models, not openai or anthropic. Always pass the full provider/model-id when choosing a model. Use openai-codex/gpt-6.2-sol for implementation by default; doppelclaude/claude-opus-5-5 for long-running implementation or an alternative approach; openai-codex/gpt-6.2-astra for difficult correctness, bugs, and reverse engineering; doppelclaude/claude-fable-5-2 for design and simplification; and openai-codex/gpt-6.1-terra for visual reasoning, browser interaction, and UI verification. Start at medium thinking for implementation and visual work, low for straightforward exploration, and high for difficult reasoning. When uncertain, inherit the parent model; briefly explain deliberate model changes.";
+const workerModelGuidance = "Workers may use any registered model; the following are recommendations, not an allowlist. Unless another provider is explicitly specified, use openai-codex for GPT models and doppelclaude for Claude models, not openai or anthropic. Always pass the full provider/model-id when choosing a model. Use openai-codex/gpt-6.2-sol for implementation by default; doppelclaude/claude-opus-5-5 for long-running implementation or an alternative approach; openai-codex/gpt-6.3-astra for difficult correctness, bugs, and reverse engineering; doppelclaude/claude-fable-5-2 for design and simplification; and openai-codex/gpt-6.1-terra for visual reasoning, browser interaction, and UI verification. Start at medium thinking for implementation and visual work, low for straightforward exploration, and high for difficult reasoning. When uncertain, inherit the parent model; briefly explain deliberate model changes.";
 
 const thinkingLevelSchema = StringEnum(["off", "low", "medium", "high"] as const, {
 	description:
@@ -104,7 +104,7 @@ const oracleModes = {
 		].join("\n\n"),
 	},
 	correctness: {
-		model: "openai-codex/gpt-6.2-astra",
+		model: "openai-codex/gpt-6.3-astra",
 		instructions: [
 			"Act as an independent second opinion focused on correctness, bugs, and reverse engineering.",
 			"Trace actual behavior and test assumptions. Investigate edge cases, concurrency, and failure modes; reconstruct undocumented behavior from evidence when needed.",
@@ -116,7 +116,7 @@ const oracleModes = {
 
 const spawnOracleSchema = Type.Object({
 	mode: StringEnum(["design", "correctness"] as const, {
-		description: "Oracle mode: design uses Fable 5.2 for simplification and design; correctness uses Astra 6.2 for correctness, bugs, and reverse engineering.",
+		description: "Oracle mode: design uses Fable 5.2 for simplification and design; correctness uses Astra 6.3 for correctness, bugs, and reverse engineering.",
 	}),
 	task: Type.String({ description: "The question or review task for the Oracle." }),
 	context: Type.Optional(Type.String({ description: "Self-contained review context: worktree path, base/head refs or exact diff, constraints, and observed failures." })),
@@ -685,7 +685,7 @@ export default function subagents(pi: ExtensionAPI) {
 		name: "spawn_oracle",
 		label: "Spawn Oracle",
 		description:
-			"Start an independent reference-only review: design uses Fable 5.2; correctness uses Astra 6.2. Oracle sessions have file readers, oracle_git (diff/log/show/status), and messaging—not shell, editing, or test execution. Returns a worker id immediately; results arrive automatically.",
+			"Start an independent reference-only review: design uses Fable 5.2; correctness uses Astra 6.3. Oracle sessions have file readers, oracle_git (diff/log/show/status), and messaging—not shell, editing, or test execution. Returns a worker id immediately; results arrive automatically.",
 		promptSnippet: "Spawn a read-only Oracle worker for a second opinion.",
 		promptGuidelines: [
 			"Use spawn_oracle only when the user explicitly requests an Oracle or independent second opinion; never invoke it proactively.",

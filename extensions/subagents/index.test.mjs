@@ -205,7 +205,7 @@ for (const mode of ["correctness", "design"]) {
   test(`${mode} Oracle stays reference-only, including with custom instructions`, async (t) => {
     const h = await harness(t);
     const result = await h.spawn({ mode, task: "Review changes", instructions: "Report only confirmed bugs." });
-    assert.equal(result.details.model, mode === "correctness" ? "openai-codex/gpt-6.2-astra" : "doppelclaude/claude-fable-5-2");
+    assert.equal(result.details.model, mode === "correctness" ? "openai-codex/gpt-6.3-astra" : "doppelclaude/claude-fable-5-2");
     assert.equal(result.details.thinkingLevel, "high");
     assert.deepEqual(Array.from(h.sessions[0].tools), ["read", "grep", "find", "ls", "oracle_git", "message_main_thread"]);
     assert.ok(h.workerTools.has("oracle_git"));
