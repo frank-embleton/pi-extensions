@@ -13,6 +13,7 @@
       "./extensions/btw",
       "./extensions/doppelclaude/index.ts",
       "./extensions/mode-presets",
+      "./extensions/persistent-reasoning",
       "./extensions/subagents"
     ],
     "skills": [

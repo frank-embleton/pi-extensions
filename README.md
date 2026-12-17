@@ -7,7 +7,23 @@ Personal Pi extension package.
 - `btw` — side-channel assistant overlay
 - `doppelclaude` — Claude Agent SDK provider with one standalone system prompt; Claude Code's prompt preset, settings files, and Pi instructions are not forwarded ([upstream reference, not current configuration](extensions/doppelclaude/README.upstream.md))
 - `mode-presets` — switch model/thinking presets
+- `persistent-reasoning` — opt-in Codex-style task deadlines for GPT-6.3 Astra
 - `subagents` — background Pi worker agents
+
+## Persistent reasoning
+
+Select `openai-codex/gpt-6.3-astra` and set a per-task budget before sending a task.
+Use `/persistent 30m`, `/persistent 2h`, or `/persistent 1h30m` (1 minute to 24 hours).
+`/persistent on` sets 24 hours. Change the budget while idle; it applies to each new task.
+Use `/persistent status` to check the mode and `/persistent off` to restore the
+configured thinking level. Switching models or reloading resets the mode. If you
+restrict tools with `--tools`, include `persistent_clock`.
+
+Each task gets a fixed UTC deadline, shared across tool calls and retries.
+The footer shows the remaining time. This uses Codex-style developer instructions,
+local time reminders and a clock tool, not the public API's hosted persistent mode.
+The deadline guides the model; it does not kill a running tool or guarantee 24 hours
+of work. Keep Pi running. Long tasks can consume more of your subscription quota.
 
 ## Doppelclaude models omitted by discovery
 

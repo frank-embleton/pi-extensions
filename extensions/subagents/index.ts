@@ -329,7 +329,8 @@ export default function subagents(pi: ExtensionAPI) {
 						.filter(Boolean)
 						.join(" ");
 					const model = ctx.model?.id ?? "no-model";
-					const fullModelText = ctx.model?.reasoning ? `${model} • ${ctx.thinkingLevel}` : model;
+					const effort = footerData.getExtensionStatuses().get("persistent-reasoning") ?? ctx.thinkingLevel;
+					const fullModelText = ctx.model?.reasoning ? `${model} • ${effort}` : model;
 					const modelText = truncateToWidth(fullModelText, width, "");
 					const modelWidth = visibleWidth(modelText);
 					const secondGap = modelWidth > 0 && modelWidth < width ? 2 : 0;

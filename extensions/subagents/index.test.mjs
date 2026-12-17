@@ -88,6 +88,7 @@ async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt 
   });
   const shutdown = () => hooks.get("session_shutdown")();
   t.after(shutdown);
+  const statuses = new Map();
   const ctx = {
     cwd: process.cwd(), mode,
     ui: {
@@ -95,6 +96,7 @@ async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt 
         footer?.dispose();
         footer = factory?.({ requestRender: () => renderRequests++ }, { fg: (_, value) => value }, {
           getGitBranch: () => undefined, onBranchChange: () => () => {},
+          getExtensionStatuses: () => statuses,
         });
       },
     },
@@ -109,9 +111,19 @@ async function harness(t, { rex = false, tty = true, mode = "tui", rejectPrompt 
   const emit = (index, type, extra) => emitters[index]({ type, ...extra });
   const stall = () => { now.ms += 121_000; staleCheck(); };
   return { spawn, spawnWorker, sessions, workerTools, commands, writes, messages, tool, emit, stall, shutdown,
-    parentEntries, workerUsage, renderFooter: () => footer.render(100).join("\n"),
+    ctx, statuses, parentEntries, workerUsage, renderFooter: () => footer.render(100).join("\n"),
     get renderRequests() { return renderRequests; } };
 }
+
+test("footer shows the persistent countdown instead of the configured effort", async (t) => {
+  const h = await harness(t);
+  h.ctx.model = { id: "gpt-6.3-astra", reasoning: true };
+  h.ctx.thinkingLevel = "medium";
+  h.statuses.set("persistent-reasoning", "persistent 23h 59m");
+  assert.match(h.renderFooter(), /gpt-6.3-astra • persistent 23h 59m/);
+  h.statuses.clear();
+  assert.match(h.renderFooter(), /gpt-6.3-astra • medium/);
+});
 
 test("footer combines all parent usage with workers and Oracles without re-counting on follow-up or abort", async (t) => {
   const h = await harness(t);
